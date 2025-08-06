@@ -45,6 +45,7 @@ import { AnnotationLayerBuilder } from "./annotation_layer_builder.js";
 import { AppOptions } from "./app_options.js";
 import { DrawLayerBuilder } from "./draw_layer_builder.js";
 import { GenericL10n } from "web-null_l10n";
+import { OverlayLayerBuilder } from "./overlay_layer_builder.js";
 import { SimpleLinkService } from "./pdf_link_service.js";
 import { StructTreeLayerBuilder } from "./struct_tree_layer_builder.js";
 import { TextAccessibilityManager } from "./text_accessibility.js";
@@ -108,6 +109,7 @@ const LAYERS_ORDER = new Map([
   ["annotationLayer", 2],
   ["annotationEditorLayer", 3],
   ["xfaLayer", 3],
+  ["overlayLayer", 4],
 ]);
 
 /**
@@ -196,6 +198,7 @@ class PDFPageView {
 
     this.annotationLayer = null;
     this.annotationEditorLayer = null;
+    this.overlayLayer = null;
     this.textLayer = null;
     this.xfaLayer = null;
     this.structTreeLayer = null;
@@ -421,6 +424,18 @@ class PDFPageView {
     }
   }
 
+  async #renderOverlayLayer() {
+    let error = null;
+    try {
+      await this.overlayLayer.render(this.viewport, "display");
+    } catch (ex) {
+      console.error("#renderOverlayLayer:", ex);
+      error = ex;
+    } finally {
+      this.#dispatchLayerRendered("overlaylayerrendered", error);
+    }
+  }
+
   async #renderDrawLayer() {
     try {
       await this.drawLayer.render("display");
@@ -544,6 +559,7 @@ class PDFPageView {
         (keepAnnotationEditorLayer && this.annotationEditorLayer?.div) || null,
       xfaLayerNode = (keepXfaLayer && this.xfaLayer?.div) || null,
       textLayerNode = (keepTextLayer && this.textLayer?.div) || null,
+      overlayLayerNode = this.overlayLayer?.div || null,
       canvasWrapperNode = (keepCanvasWrapper && this.#canvasWrapper) || null;
     for (let i = childNodes.length - 1; i >= 0; i--) {
       const node = childNodes[i];
@@ -552,6 +568,7 @@ class PDFPageView {
         case annotationEditorLayerNode:
         case xfaLayerNode:
         case textLayerNode:
+        case overlayLayerNode:
         case canvasWrapperNode:
           continue;
       }
@@ -578,6 +595,9 @@ class PDFPageView {
     }
     if (textLayerNode) {
       this.textLayer.hide();
+    }
+    if (overlayLayerNode) {
+      this.overlayLayer.hide();
     }
     this.structTreeLayer?.hide();
 
@@ -829,6 +849,10 @@ class PDFPageView {
       } else if (redrawTextLayer) {
         this.#renderTextLayer();
       }
+    }
+
+    if (redrawAnnotationEditorLayer && this.overlayLayer) {
+      this.#renderOverlayLayer();
     }
   }
 
@@ -1092,7 +1116,7 @@ class PDFPageView {
           await this.#renderAnnotationLayer();
         }
 
-        const { annotationEditorUIManager } = this.#layerProperties;
+        const { annotationEditorUIManager, linkService } = this.#layerProperties;
 
         if (!annotationEditorUIManager) {
           return;
@@ -1117,6 +1141,15 @@ class PDFPageView {
           },
         });
         this.#renderAnnotationEditorLayer();
+
+        this.overlayLayer ||= new OverlayLayerBuilder({
+          pdfPage,
+          linkService,
+          onAppend: overlayLayerDiv => {
+            this.#addLayer(overlayLayerDiv, "overlayLayer");
+          },
+        });
+        this.#renderOverlayLayer();
       },
       error => {
         // When zooming with a `drawingDelay` set, avoid temporarily showing
